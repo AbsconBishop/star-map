@@ -1,9 +1,16 @@
 # Ephemeris
 
-Živá 3D mapa slnečnej sústavy s dátami z NASA JPL Horizons.
+Živá 3D mapa slnečnej sústavy s dátami z NASA JPL Horizons a osobný horoskop počítaný z tých istých polôh.
 
 ```
-public/index.html   stránka (three.js a astronomy-engine z CDN, bez build kroku)
+public/index.html        kostra stránky (three.js a astronomy-engine z CDN, bez build kroku)
+public/css/app.css       mapa, HUD, paleta príkazov
+public/css/astro.css     pracovná plocha horoskopu
+public/js/core.js        katalóg telies, Kepler, Lambert, udalosti
+public/js/map.js         3D scéna, čas, glóbusy planét, vyhľadávanie, odkazy
+public/js/astro-calc.js  astrologické výpočty (polohy, domy, aspekty, tranzity, predpoveď)
+public/js/astro-texts.js výkladové texty
+public/js/astro.js       horoskop: Dnes, Obdobie, Môj horoskop, Sprievodca, profily
 api/body.js         serverless proxy na JPL Horizons, bez závislostí
 api/chat.js         astrologický sprievodca (Claude API, streamovanie)
 api/geo.js          vyhľadávanie miesta narodenia (Open-Meteo, bez kľúča)
@@ -41,6 +48,10 @@ Jedna otázka s kontextom horoskopu stojí pri Sonnete rádovo 0,5–1 cent. Fun
 - Domy: Placidus, Koch, Equal, Whole Sign, Porphyry. Nad polárnym kruhom sa Placidus a Koch automaticky prepnú na Porphyry.
 - Overenie: 60 náhodných horoskopov (1925–2049, šírky do ±75°) proti Swiss Ephemeris 2.10. Planéty sa odchyľujú najviac o 18″, uzol o 28″, Lilith o 0,5″, hroty domov o 0,2″.
 - Miestny čas narodenia sa prevádza na UTC podľa historických pravidiel IANA v prehliadači (napr. letný čas v ČSSR až od roku 1979, ale aj v roku 1946).
+- Horoskop má štyri časti: **Dnes** (výklad a rada dňa, priebeh dňa po hodinách), **Obdobie** (časová os tranzitov pomalých planét na 12 mesiacov, ročná profekcia, kľúčové dátumy vrátane zatmení a retrográdnych období), **Môj horoskop** (interaktívny kruh, planéty, domy, aspekty) a **Sprievodca** (chat).
+- Viac profilov (`ephemeris.profiles.v2`), starý jednoprofilový záznam sa prevedie automaticky.
+- Odkazy: `#dnes`, `#obdobie`, `#moj-horoskop`, `#sprievodca`, alebo id telesa (`#saturn`).
+- Klávesy na mape: `/` alebo Ctrl/⌘K hľadanie a skok na dátum, medzerník pauza, `H` horoskop, `Esc` zavrieť.
 - Údaje o narodení sa ukladajú len do `localStorage` prehliadača. Do `/api/chat` idú len spolu s otázkou.
 
 ## Ako to funguje
@@ -67,7 +78,7 @@ Všetko je heliocentrické v rovine ekliptiky J2000, v AU a AU/deň. Medzi bodmi
 ## Pridanie objektu
 
 1. `api/body.js` → do mapy `T` pridaj `id: { cmd: '<Horizons COMMAND>', … }`. Sondy majú záporné ID (`-31`), očíslované asteroidy `číslo;`, kométy `DES=…;`.
-2. `public/index.html` → do `CATALOG` pridaj objekt s popisom a záložným modelom (`src.kep` alebo `traj`).
+2. `public/js/core.js` → do `CATALOG` pridaj objekt s popisom a záložným modelom (`src.kep` alebo `traj`).
 
 ## Zdroj dát
 

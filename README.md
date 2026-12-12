@@ -49,8 +49,9 @@ Jedna otázka s kontextom horoskopu stojí pri Sonnete rádovo 0,5–1 cent. Fun
 - Overenie: 60 náhodných horoskopov (1925–2049, šírky do ±75°) proti Swiss Ephemeris 2.10. Planéty sa odchyľujú najviac o 18″, uzol o 28″, Lilith o 0,5″, hroty domov o 0,2″.
 - Miestny čas narodenia sa prevádza na UTC podľa historických pravidiel IANA v prehliadači (napr. letný čas v ČSSR až od roku 1979, ale aj v roku 1946).
 - Horoskop má štyri časti: **Dnes** (výklad a rada dňa, priebeh dňa po hodinách), **Obdobie** (časová os tranzitov pomalých planét na 12 mesiacov, ročná profekcia, kľúčové dátumy vrátane zatmení a retrográdnych období), **Môj horoskop** (interaktívny kruh, planéty, domy, aspekty) a **Sprievodca** (chat).
+- **Život**: celoživotné cykly – Saturnov návrat a ďalšie míľniky (Jupiter, Urán, Neptún, Pluto, Chirón, uzly), sedemročné Saturnove kapitoly (prechod Saturna cez uhly horoskopu) a roky tlaku a podpory od pomalých planét, relatívne voči vlastnému životu. Polohy sa vzorkujú po 5 dňoch, dátumy sú zaokrúhlené na mesiace; Chirón sa počíta z pevných dráhových elementov, takže jeho návrat je približný.
 - Viac profilov (`ephemeris.profiles.v2`), starý jednoprofilový záznam sa prevedie automaticky.
-- Odkazy: `#dnes`, `#obdobie`, `#moj-horoskop`, `#sprievodca`, alebo id telesa (`#saturn`).
+- Odkazy: `#dnes`, `#obdobie`, `#zivot`, `#moj-horoskop`, `#sprievodca`, alebo id telesa (`#saturn`).
 - Klávesy na mape: `/` alebo Ctrl/⌘K hľadanie a skok na dátum, medzerník pauza, `H` horoskop, `Esc` zavrieť.
 - Údaje o narodení sa ukladajú len do `localStorage` prehliadača. Do `/api/chat` idú len spolu s otázkou.
 

@@ -226,7 +226,52 @@ function chart(date,lat,lonE,system,hasTime){const P=positions(date),pts={};
     dign:Object.fromEntries(['sun','moon','mercury','venus','mars','jupiter','saturn','uranus','neptune','pluto'].map(id=>[id,dignities(id,pts[id].lon,isDay)])),
     phase:moonPhase(pts.sun.lon,pts.moon.lon)};}
 
+// ---------- life cycles: generational returns, Saturn chapters, yearly pressure/support ----------
+const LIFE_IDS=['jupiter','saturn','uranus','neptune','pluto','chiron'];
+const LIFE_W={pluto:3,neptune:2.6,uranus:2.2,saturn:1.8,jupiter:1.2,chiron:1,node:.8};
+const LIFE_T={sun:1,moon:1,asc:1,mc:.7,mercury:.45,venus:.5,mars:.5};
+function lifeEpisodes(L,target,orb,step,t0){const segs=[];let seg=null,pg=null;target=n360(target);
+  for(let i=0;i<L.length;i++){const g=n180(L[i]-target),ins=Math.abs(g)<=orb;
+    if(ins){if(!seg)seg={i0:i,i1:i,exact:[],min:99};seg.i1=i;if(Math.abs(g)<seg.min)seg.min=Math.abs(g);
+      if(pg!=null&&(pg<0)!==(g<0))seg.exact.push(i-1+pg/(pg-g));}
+    else if(seg){segs.push(seg);seg=null;}
+    pg=ins?g:null;}
+  if(seg)segs.push(seg);
+  const out=[];for(const x of segs){const l=out[out.length-1];if(l&&(x.i0-l.i1)*step<=330){l.i1=x.i1;l.exact.push(...x.exact);l.min=Math.min(l.min,x.min);}else out.push(x);}
+  const ms=i=>new Date(t0+i*step*864e5);
+  return out.map(x=>({i0:x.i0,start:ms(x.i0),end:ms(x.i1),exact:x.exact.map(ms),minOrb:x.min}));}
+function lifeline(pts,birth,years){const step=5,n=Math.ceil(years*365.25/step),tm=A.MakeTime(birth),t0=birth.getTime(),S={};
+  for(const id of LIFE_IDS)S[id]=new Float64Array(n+1);S.node=new Float64Array(n+1);
+  for(let i=0;i<=n;i++){const t=tm.AddDays(i*step);for(const id of LIFE_IDS)S[id][i]=lonOf(id,t).lon;S.node[i]=meanNode(t.tt/36525);}
+  const yr=365.2422*864e5,ageOf=d=>(d.getTime()-t0)/yr,bins={hard:new Float64Array(Math.ceil(years)+1),soft:new Float64Array(Math.ceil(years)+1)};
+  const spread=(e,kind,w)=>{const a=ageOf(e.start),b=Math.max(ageOf(e.end),a+.08);for(let y=Math.floor(a);y<=Math.floor(b)&&y<bins.hard.length;y++){const ov=Math.min(b,y+1)-Math.max(a,y);if(ov>0)bins[kind][y]+=w*Math.min(1,ov);}};
+  const each=(ang,fn)=>{for(const sig of (ang===0||ang===180)?[1]:[1,-1])fn(sig*ang);};
+  // milestones: a planet returning to / squaring / opposing its own natal place
+  const miles=[],MS=[['jupiter','conj',0,3,'soft',.8],['saturn','conj',0,3,'hard',.8],['saturn','sq',90,3,'hard',.6],['saturn','opp',180,3,'hard',.7],
+    ['uranus','sq',90,2,'hard',.6],['uranus','opp',180,2,'hard',.8],['uranus','conj',0,2,'hard',.5],['neptune','sq',90,2,'hard',.7],['neptune','opp',180,2,'hard',.5],
+    ['pluto','sq',90,2,'hard',.8],['chiron','conj',0,2,'hard',.5],['node','conj',0,2,null,0],['node','opp',180,2,null,0]];
+  for(const [id,type,ang,orb,kind,w] of MS){const base=id==='node'?S.node[0]:S[id][0],list=[];
+    each(ang,off=>{for(const e of lifeEpisodes(S[id],base+off,orb,step,t0)){if(ang===0&&e.i0===0)continue;list.push(e);}});
+    list.sort((a,b)=>a.start-b.start);list.forEach((e,k)=>{const m={id,type,n:k+1,start:e.start,end:e.end,exact:e.exact,age:ageOf(e.exact[0]||e.start),kind};miles.push(m);if(kind)spread(e,kind,LIFE_W[id]*w);});}
+  miles.sort((a,b)=>a.start-b.start);
+  // slow transits to personal points over the whole life
+  const trans=[],targets=Object.keys(LIFE_T).filter(k=>pts[k]);
+  for(const a of ['jupiter','saturn','uranus','neptune','pluto'])for(const b of targets)for(const [type,ang] of FC_ASPECTS){
+    const hard=type==='conj'||type==='sq'||type==='opp',kind=a==='jupiter'?(type==='sq'||type==='opp'?null:'soft'):(hard?'hard':'soft');if(!kind)continue;
+    const w=LIFE_W[a]*LIFE_T[b]*(kind==='soft'&&a!=='jupiter'?.6:1);
+    each(ang,off=>{for(const e of lifeEpisodes(S[a],pts[b].lon+off,2,step,t0)){trans.push({a,b,type,kind,w,start:e.start,end:e.end,exact:e.exact});spread(e,kind,w);}});}
+  trans.sort((a,b)=>a.start-b.start);
+  // Saturn over the four angles: ~7-year chapters
+  let chapters=null;
+  if(pts.asc&&pts.mc){const asc=pts.asc.lon,mc=pts.mc.lon,ANG=[asc,mc+180,asc+180,mc],cross=[];
+    ANG.forEach((l,q)=>{for(const e of lifeEpisodes(S.saturn,l,1,step,t0)){if(e.i0===0)continue;cross.push({q,date:e.exact[0]||e.start});}});
+    cross.sort((a,b)=>a.date-b.date);
+    const a0=n360(S.saturn[0]-asc),ic=n360(mc+180-asc),m=n360(mc-asc);let q=a0<ic?0:a0<180?1:a0<m?2:3,from=birth;chapters=[];
+    for(const c of cross){if(c.q===q)continue;chapters.push({q,from,to:c.date});q=c.q;from=c.date;}
+    chapters.push({q,from,to:new Date(t0+n*step*864e5),open:true});}
+  return {birth,years,miles,trans,chapters,hard:Array.from(bins.hard),soft:Array.from(bins.soft),end:new Date(t0+n*step*864e5)};}
+
 function moonSun(date){const t=A.MakeTime(date);return {moon:n360(A.EclipticGeoMoon(t).lon),sun:n360(A.SunPosition(t).elon)};}
-return {forecast,stations,ingresses,lunations,moonDay,moonSun,positions,houses,houseOf,chart,natalAspects,transitAspects,transitWindow,dignities,moonPhase,localToUtc,setChironSource,ASPECTS,SIGN_RULER,MODERN_RULER,ELEMENT,MODALITY,n360,n180,POINTS};
+return {lifeline,forecast,stations,ingresses,lunations,moonDay,moonSun,positions,houses,houseOf,chart,natalAspects,transitAspects,transitWindow,dignities,moonPhase,localToUtc,setChironSource,ASPECTS,SIGN_RULER,MODERN_RULER,ELEMENT,MODALITY,n360,n180,POINTS};
 })();
 if(typeof module!=='undefined')module.exports=AstroCalc;

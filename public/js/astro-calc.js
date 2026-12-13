@@ -150,6 +150,9 @@ function stations(start,days){const ids=['mercury','venus','mars','jupiter','sat
 function ingresses(start,days){const S=sampleLons(FC_PLANETS,start,days),out=[],t0=start.getTime();
   for(const id of FC_PLANETS){const L=S[id];for(let d=1;d<=days;d++){const s0=Math.floor(L[d-1]/30),s1=Math.floor(L[d]/30);if(s0!==s1)out.push({id,date:new Date(t0+d*864e5),sign:s1,retro:n180(L[d]-L[d-1])<0});}}
   return out.sort((p,q)=>p.date-q.date);}
+function houseTrack(ids,cusps,start,days){const S=sampleLons(ids,start,days),out=[],t0=start.getTime(),at=d=>new Date(t0+d*864e5);
+  for(const id of ids){let h=houseOf(S[id][0],cusps),from=0;for(let d=1;d<=days;d++){const k=houseOf(S[id][d],cusps);if(k!==h){out.push({id,house:h,from:from?at(from):null,to:at(d)});h=k;from=d;}}
+    out.push({id,house:h,from:from?at(from):null,to:null});}return out;}
 function lunations(start,days){const out=[],end=start.getTime()+days*864e5;let q=A.SearchMoonQuarter(start);
   const sol=[],lun=[];try{let e=A.SearchGlobalSolarEclipse(start);while(e.peak.date.getTime()<end+864e5){sol.push(e);e=A.NextGlobalSolarEclipse(e.peak);}
     let l=A.SearchLunarEclipse(start);while(l.peak.date.getTime()<end+864e5){lun.push(l);l=A.NextLunarEclipse(l.peak);}}catch(e){}
@@ -272,6 +275,6 @@ function lifeline(pts,birth,years){const step=5,n=Math.ceil(years*365.25/step),t
   return {birth,years,miles,trans,chapters,hard:Array.from(bins.hard),soft:Array.from(bins.soft),end:new Date(t0+n*step*864e5)};}
 
 function moonSun(date){const t=A.MakeTime(date);return {moon:n360(A.EclipticGeoMoon(t).lon),sun:n360(A.SunPosition(t).elon)};}
-return {lifeline,forecast,stations,ingresses,lunations,moonDay,moonSun,positions,houses,houseOf,chart,natalAspects,transitAspects,transitWindow,dignities,moonPhase,localToUtc,setChironSource,ASPECTS,SIGN_RULER,MODERN_RULER,ELEMENT,MODALITY,n360,n180,POINTS};
+return {houseTrack,lifeline,forecast,stations,ingresses,lunations,moonDay,moonSun,positions,houses,houseOf,chart,natalAspects,transitAspects,transitWindow,dignities,moonPhase,localToUtc,setChironSource,ASPECTS,SIGN_RULER,MODERN_RULER,ELEMENT,MODALITY,n360,n180,POINTS};
 })();
 if(typeof module!=='undefined')module.exports=AstroCalc;

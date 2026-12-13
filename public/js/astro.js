@@ -11,7 +11,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const signOf = l => Math.floor(n360(l) / 30);
 const dms = l => { const d = n360(l) % 30, D = Math.floor(d), M = Math.floor((d - D) * 60); return D + '°' + String(M).padStart(2, '0') + '′'; };
-const pg = id => id === 'asc' || id === 'mc' ? `<i class="pg txt">${T.P[id].g}</i>` : `<i class="pg">${GL(T.P[id].g)}</i>`;
+const pg = id => id === 'asc' || id === 'mc' ? `<i class="pg txt p-${id}">${T.P[id].g}</i>` : `<i class="pg p-${id}">${GL(T.P[id].g)}</i>`;
 const zg = s => `<i class="zg">${GL(T.SIGNS[s].g)}</i>`;
 const ag = t => `<i class="ag">${GL(T.ASP[t].g)}</i>`;
 const posHtml = l => `${dms(l)} ${zg(signOf(l))} ${T.SIGNS[signOf(l)].n}`;
@@ -74,7 +74,7 @@ const profile = () => store.list.find(p => p.id === store.active) || null;
 const profKey = () => { const p = profile(); return p ? [p.date, p.time, p.unknown, p.place.lat, p.place.lon, p.sys].join('|') : 'none'; };
 
 // ---------- state ----------
-let natal = null, view = 'today', meTab = 'overview', selPoint = null, showTransits = true, perFilter = 'all', aspFilter = 'all';
+let natal = null, view = 'today', meTab = 'overview', selPoint = null, showTransits = true, perFilter = 'all', aspFilter = 'all', perMonth = 0, perSort = 'time';
 let dayDate = startOfDay(new Date());
 const dayCache = new Map(), winCache = new Map();
 let period = null, periodOpen = null, periodJump = false;
@@ -89,7 +89,7 @@ function birthUtc(p) {
   return C.localToUtc(y, m, d, hh, mm, ss || 0, p.place.tz);
 }
 function compute() {
-  const p = profile(); natal = null; dayCache.clear(); winCache.clear(); period = null; life = null; lifeOpen = { seg: null, mile: null }; periodOpen = null; selPoint = null;
+  const p = profile(); natal = null; dayCache.clear(); winCache.clear(); period = null; life = null; lifeOpen = { seg: null, mile: null, ch: null }; periodOpen = null; selPoint = null;
   if (!p) return;
   const b = birthUtc(p);
   natal = C.chart(b.date, p.place.lat, p.place.lon, p.sys, !p.unknown);
@@ -333,6 +333,7 @@ function getPeriod() {
   const events = C.forecast(natal.pts, start, PDAYS, 2);
   for (const e of events) { e.nature = natureOf(e); e.id = e.a + '|' + e.type + '|' + e.b; e.w = (TW[e.a] || 2) * (AW[e.type] || .4) * (NW[e.b] || .8) * (e.exact.length ? 1 : .65); }
   events.sort((p, q) => (p.start ? p.start.getTime() : 0) - (q.start ? q.start.getTime() : 0) || q.w - p.w);
+  { const seen = {}; for (const e of events) { seen[e.id] = (seen[e.id] || 0) + 1; if (seen[e.id] > 1) e.id += '#' + seen[e.id]; } }
   const end = addDays(start, PDAYS), dates = [];
   for (const e of events) for (const x of e.exact) dates.push({ d: x, kind: 'tr', tone: e.nature, html: `${glyphs(e)}<span><b>${esc(aspName(e))}</b><small>presný zásah · ${esc(T.NATURE_SK[e.nature])}</small></span>`, ref: e.id });
   for (const s of C.stations(start, PDAYS)) {
@@ -349,7 +350,32 @@ function getPeriod() {
     dates.push({ d: g.date, kind: 'tr', tone: 'fusion', html: `<span class="glyphs">${pg(g.id)}<i class="ag">→</i>${zg(g.sign)}</span><span><b>${esc(T.P[g.id].n)} vstupuje ${esc(T.SIGN_TO[g.sign])}</b><small>${h ? `do tvojho ${h}. domu: ${esc(T.H[h].arena)}` : esc(T.SIGNS[g.sign].kw)}</small></span>` });
   }
   dates.sort((a, b) => a.d - b.d);
-  period = { key, start, end, events, dates, prof: profection(start) };
+  const dayMs = 864e5, sts = C.stations(start, PDAYS), retro = [], ecl = [];
+  for (const e of events) { e.side = e.nature === 'soft' || (e.nature === 'fusion' && e.a === 'jupiter') ? 'soft' : 'hard'; e.str = e.w >= 9 ? 4 : e.w >= 6.5 ? 3 : e.w >= 4 ? 2 : 1; e.passes = e.exact.map(x => ({ d: x, retro: ((C.positions(x).pos[e.a] || {}).speed || 0) < 0 })); }
+  for (const id of ['mercury', 'venus', 'mars', 'jupiter', 'saturn']) {
+    const mine = sts.filter(x => x.id === id); let open = mine.length && mine[0].dir === 'D' ? { id, from: null, lon0: null } : null;
+    for (const x of mine) { if (x.dir === 'R') open = { id, from: x.date, lon0: x.lon }; else if (open) { open.to = x.date; open.lon1 = x.lon; retro.push(open); open = null; } }
+    if (open) { open.to = null; open.lon1 = null; retro.push(open); }
+  }
+  retro.sort((a, b) => (a.from || start) - (b.from || start));
+  for (const l of C.lunations(start, PDAYS)) if (l.eclipse) {
+    const near = ['sun', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn', 'asc', 'mc'].filter(k => natal.pts[k]).map(k => ({ k, orb: Math.min(Math.abs(n180(natal.pts[k].lon - l.lon)), Math.abs(n180(natal.pts[k].lon - l.lon - 180))) })).filter(x => x.orb <= 4).sort((a, b) => a.orb - b.orb);
+    ecl.push({ date: l.date, solar: l.quarter === 0, kind: l.eclipse, lon: l.lon, house: natal.houses ? C.houseOf(l.lon, natal.houses.cusps) : null, near });
+  }
+  const months = [];
+  for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d < end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const nx = new Date(d.getFullYear(), d.getMonth() + 1, 1), m = { from: d < start ? start : d, to: nx > end ? end : nx, mon: d.getMonth(), y: d.getFullYear(), hard: 0, soft: 0, events: [], dates: [], hits: 0, ecl: 0, rx: [] };
+    if ((m.to - m.from) / dayMs < 5 && months.length) continue;
+    const len = (m.to - m.from) / dayMs;
+    for (const e of events) { const a = e.start || start, b = e.end || end, ov = (Math.min(b, m.to) - Math.max(a, m.from)) / dayMs; if (ov <= 0) continue; const hit = e.exact.filter(x => x >= m.from && x < m.to);
+      m.events.push({ e, phase: hit.length ? 'peak' : e.start && e.start >= m.from ? 'start' : e.end && e.end < m.to ? 'end' : 'on', hit }); m[e.side] += e.w * Math.min(1, ov / len) * (hit.length ? 1.25 : 1); m.hits += hit.length; }
+    m.events.sort((p, q) => q.e.w - p.e.w);
+    m.dates = dates.filter(x => x.d >= m.from && x.d < m.to); m.ecl = ecl.filter(x => x.date >= m.from && x.date < m.to).length;
+    m.rx = retro.filter(r => ['mercury', 'venus', 'mars'].includes(r.id) && (r.from || start) < m.to && (r.to || end) > m.from).map(r => r.id);
+    months.push(m);
+  }
+  period = { key, start, end, events, dates, prof: profection(start), months, retro, ecl, htrack: natal.houses ? C.houseTrack(['jupiter', 'saturn'], natal.houses.cusps, start, PDAYS) : null };
+  perMonth = 0;
   return period;
 }
 function profection(today) { // annual profection: one whole-sign house per year of life, counted from the ascendant
@@ -360,68 +386,116 @@ function profection(today) { // annual profection: one whole-sign house per year
   const from = new Date(y + age, m - 1, d), to = new Date(y + age + 1, m - 1, d), house = age % 12 + 1, sign = (signOf(natal.houses.asc) + age) % 12, lord = C.SIGN_RULER[sign];
   return { age, from, to, house, sign, lord, lordSign: signOf(natal.pts[lord].lon), lordHouse: houseOfPt(lord) };
 }
-function transitText(e, at) {
-  const P = T.P[e.a], N = T.P[e.b]; let h = `<p>${esc(P.n)} ${esc(P.tr[trKind(e)] || P.tr.hard)}. Ovplyvňuje to ${esc(N.acc)}.</p>`;
+const MONL = ['Január', 'Február', 'Marec', 'Apríl', 'Máj', 'Jún', 'Júl', 'August', 'September', 'Október', 'November', 'December'];
+const dots = n => `<span class="dots" title="sila ${n} zo 4" aria-label="sila ${n} zo 4">${[1, 2, 3, 4].map(k => `<i${k <= n ? ' class="on"' : ''}></i>`).join('')}</span>`;
+const longKind = e => e.type === 'conj' ? 'conj' : e.nature === 'soft' ? 'soft' : 'hard';
+const evSpan = (e, P) => `${e.start ? fM(e.start) : 'prebieha'} – ${e.end ? fM(e.end) : 'po ' + fM(P.end)}`;
+function transitDetail(e, P) {
+  const X = T.PERIOD_TX, L = (X.LONG[e.a] || X.LONG.saturn)[longKind(e)], N = T.P[e.b], Pl = T.P[e.a];
+  const mid = new Date(((e.start || P.start).getTime() + (e.end || P.end).getTime()) / 2);
+  let touch = X.TARGET[e.b] || '', where = '';
   if (natal.houses) {
-    const nh = houseOfPt(e.b), th = at ? C.houseOf(at[e.a].lon, natal.houses.cusps) : null;
-    h += `<p class="ctx">${th ? `${esc(P.n)} prechádza tvojím ${th}. domom (${esc(T.H[th].arena)}). ` : ''}${e.b === 'asc' ? 'Ascendent je hrot 1. domu' : e.b === 'mc' ? 'MC je hrot 10. domu' : esc(cap(N.n)) + ' máš v ' + nh + '. dome'} (${esc(T.H[nh].arena)}).</p>`;
-  }
-  const adv = (T.ADVICE[e.a] || {})[advKind(e)];
-  if (adv) h += `<p class="adv"><b>Ako s tým pracovať:</b> ${esc(adv)}</p>`;
-  return h;
+    const nh = houseOfPt(e.b), th = C.houseOf(C.positions(e.exact[0] || mid).pos[e.a].lon, natal.houses.cusps);
+    touch += e.b === 'asc' || e.b === 'mc' ? '' : ` ${cap(N.n)} máš ${T.SIGNS[signOf(natal.pts[e.b].lon)].loc} v ${nh}. dome (${T.H[nh].arena}).`;
+    where = `${Pl.n} počas tohto tranzitu prechádza tvojím ${th}. domom. Odtiaľ vplyv prichádza: ${T.H[th].arena}.`;
+  } else touch += e.b === 'asc' || e.b === 'mc' ? '' : ` ${cap(N.n)} máš ${T.SIGNS[signOf(natal.pts[e.b].lon)].loc}.`;
+  const passes = e.passes.length ? e.passes.map((x, k) => `<span><b>${e.passes.length > 1 ? (k + 1) + '. zásah' : 'presne'}</b> ${fD(x.d)}${x.retro ? ' · retrográdne' : ''}</span>`).join('') : `<span>bez presného zásahu, najbližšie na ${fOrb(e.minOrb)}</span>`;
+  return `<div class="g-detail"><div class="g-dates"><span><b>od</b> ${e.start ? fD(e.start) : 'už prebieha'}</span>${passes}<span><b>do</b> ${e.end ? fD(e.end) : 'pokračuje aj po ' + fD(P.end)}</span></div>
+    <div class="td-grid"><div class="td-main">
+      <span class="eyebrow">Čo to znamená</span><p>${esc(L.t)}</p>
+      <span class="eyebrow">Čoho sa dotýka</span><p>${esc(touch)}</p>
+      ${where ? `<span class="eyebrow">Kde sa to odohráva</span><p>${esc(where)}</p>` : ''}
+      <p class="ctx">${esc(X.RARE[e.a] || '')}${e.passes.length > 1 ? ' ' + esc(X.PASS) : ''}</p></div>
+    <div class="td-side"><div class="dd do"><span class="eyebrow">Čo pomáha</span><ul>${L.do.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="dd dont"><span class="eyebrow">Čomu sa vyhnúť</span><ul>${L.dont.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></div></div>
+    <button class="link" data-ask="Vysvetli mi podrobnejšie tranzit: ${esc(aspName(e))} (${e.start ? 'od ' + fD(e.start) : 'už prebieha'}${e.end ? ' do ' + fD(e.end) : ''}). Čo to pre mňa konkrétne znamená podľa môjho horoskopu a ako s tým pracovať?">${ICON.chat}Opýtať sa sprievodcu</button></div>`;
 }
+const PHASE_SK = { peak: 'vrcholí', start: 'začína', end: 'končí', on: 'pokračuje' };
+function monthTone(m, maxT) { const t = m.hard + m.soft; return t < maxT * .3 ? ['calm', 'Pokojný mesiac'] : m.hard > m.soft * 1.5 ? ['hard', 'Náročnejší mesiac'] : m.soft > m.hard * 1.5 ? ['soft', 'Podporný mesiac'] : ['mixed', 'Zmiešaný mesiac']; }
 function renderPeriod() {
   const box = $('#v-period');
   if (!natal) { box.innerHTML = needProfile('Obdobie ukáže, ktoré dlhodobé tranzity ťa čakajú v najbližších 12 mesiacoch.'); bindCommon(box); return; }
-  const P = getPeriod(), span = P.end - P.start, pct = d => Math.max(0, Math.min(100, (d - P.start) / span * 100));
-  const evs = P.events.filter(e => perFilter === 'all' || (perFilter === 'soft' ? e.nature === 'soft' : e.nature !== 'soft'));
-  // month axis
-  let axis = ''; const m0 = new Date(P.start.getFullYear(), P.start.getMonth() + 1, 1);
-  const narrow = innerWidth < 720; let mi = 0;
-  for (let d = m0; d < P.end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1), mi++) if (pct(d) > (narrow ? 14 : 5) && pct(d) < (narrow ? 92 : 97) && !(narrow && mi % 2)) axis += `<span style="left:${pct(d)}%">${d.toLocaleDateString('sk-SK', { month: 'short' }).replace('.', '')}${d.getMonth() === 0 ? ' ' + d.getFullYear() : ''}</span>`;
-  const grid = axis.replace(/<span style="left:([\d.]+)%">[^<]*<\/span>/g, '<i style="left:$1%"></i>');
-  const counts = { soft: P.events.filter(e => e.nature === 'soft').length }; counts.hard = P.events.length - counts.soft;
-  let h = `<div class="wrap">
-    <header class="vhead"><div><span class="eyebrow">${fD(P.start)} – ${fD(P.end)}</span><h2>Najbližších 12 mesiacov</h2>
-      <p class="lead">Pomalé planéty (Jupiter až Pluto) a ich aspekty na tvoje osobné planéty, ascendent a MC. Pás ukazuje, kedy je vplyv v orbe 2°, kosoštvorec presný zásah.</p></div></header>`;
+  const P = getPeriod(), X = T.PERIOD_TX, span = P.end - P.start, pct = d => Math.max(0, Math.min(100, (d - P.start) / span * 100));
+  const nSoft = P.events.filter(e => e.side === 'soft').length, nHard = P.events.length - nSoft, nHits = P.events.reduce((a, e) => a + e.exact.length, 0), nMerc = P.retro.filter(r => r.id === 'mercury').length;
+  let evs = P.events.filter(e => perFilter === 'all' || e.side === perFilter);
+  if (perSort === 'str') evs = evs.slice().sort((a, b) => b.w - a.w);
+  // header + stats
+  let h = `<div class="wrap"><header class="vhead split"><div><span class="eyebrow">${fD(P.start)} – ${fD(P.end)}</span><h2>Najbližších 12 mesiacov</h2>
+      <p class="lead">Čo ťa čaká od pomalých planét (Jupiter až Pluto), kedy presne a čo s tým. Rátajú sa ich aspekty na tvoje osobné planéty, ascendent a MC v orbe 2°.</p></div>
+    <div class="pstats"><div class="pstat"><b>${P.events.length}</b><span>tranzitov</span><small><i class="c-soft">${nSoft} podporných</i> · <i class="c-hard">${nHard} náročných</i></small></div>
+      <div class="pstat"><b>${nHits}</b><span>presných zásahov</span><small>dni najsilnejšieho účinku</small></div>
+      <div class="pstat"><b>${P.ecl.length}</b><span>${P.ecl.length === 1 ? 'zatmenie' : P.ecl.length > 1 && P.ecl.length < 5 ? 'zatmenia' : 'zatmení'}</span><small>Slnka a Mesiaca</small></div>
+      <div class="pstat"><b>${nMerc}×</b><span>retrográdny Merkúr</span><small>${(v => v.length ? 'retrográdne aj ' + v.join(' a ') : 'Venuša ani Mars nie')(['venus', 'mars'].filter(k => P.retro.some(r => r.id === k)).map(k => T.P[k].n))}</small></div></div></header>`;
+  // highlights
+  const byW = P.events.slice().sort((a, b) => b.w - a.w), main = byW[0], opp = byW.find(e => e.side === 'soft' && e !== main), chal = byW.find(e => e.side === 'hard' && e !== main);
+  const hl = (e, lab, cls) => e ? `<button class="card hl ${cls} tone-${e.nature}" data-open="${e.id}"><span class="eyebrow">${lab}</span><span class="hl-top">${glyphs(e)}${dots(e.str)}</span><h3>${esc(aspName(e))}</h3><span class="hl-when">${evSpan(e, P)}${e.exact.length ? ' · presne ' + e.exact.map(fDs).join(', ') : ''}</span><p>${esc((X.LONG[e.a] || X.LONG.saturn)[longKind(e)].t.split('. ').slice(0, 2).join('. ').replace(/\.?$/, '.'))}</p><span class="link">Celý rozbor${ICON.next}</span></button>` : '';
+  if (main) h += `<div class="hl-grid">${hl(main, 'Hlavná téma obdobia', 'hl-main')}${hl(opp, 'Najväčšia príležitosť', '')}${hl(chal, 'Na čo si dať pozor', '')}</div>`;
   if (P.prof) {
     const f = P.prof;
     h += `<section class="card yearcard"><div><span class="eyebrow">Téma roka · ročná profekcia</span><h3>Rok ${f.house}. domu · ${esc(T.H[f.house].name)}</h3>
       <p>Od ${fD(f.from)} do ${fD(f.to)} (tvoj ${f.age + 1}. rok života) je v popredí oblasť: ${esc(T.H[f.house].arena)}. Vládcom roka je <b>${esc(T.P[f.lord].n)}</b>, ${rel(f.lord)} je u teba ${esc(T.SIGNS[f.lordSign].loc)} v ${f.lordHouse}. dome. Jeho tranzity a tranzity na neho majú tento rok väčšiu váhu.</p></div>
       <div class="yc-badge">${pg(f.lord)}<small>vládca roka</small></div></section>`;
   }
-  h += `<section class="card gantt-card"><div class="chiprow" id="perChips">
+  // month by month
+  const maxT = Math.max(...P.months.map(m => m.hard + m.soft), 1), maxB = Math.max(...P.months.map(m => Math.max(m.hard, m.soft)), 1), M = P.months[perMonth] || P.months[0], tone = monthTone(M, maxT);
+  h += `<section class="card"><div class="card-h"><h3>Mesiac po mesiaci</h3><span class="meta"><i class="k k-soft"></i>podpora <i class="k k-hard"></i>napätie · ◆ presný zásah</span></div>
+    <div class="mstrip" id="mStrip">${P.months.map((m, i) => `<button class="mtile${i === perMonth ? ' on' : ''}" data-m="${i}" aria-pressed="${i === perMonth}"><span class="mt-l">${MONL[m.mon].slice(0, 3)}<small>${m.y}</small></span><span class="mt-bars"><i class="up" style="height:${(m.soft / maxB * 100).toFixed(0)}%"></i><i class="dn" style="height:${(m.hard / maxB * 100).toFixed(0)}%"></i></span><span class="mt-f">${m.hits ? `<i>◆${m.hits > 1 ? m.hits : ''}</i>` : ''}${m.ecl ? '<i class="e" title="zatmenie">●</i>' : ''}${m.rx.length ? '<i title="retrográdne obdobie">℞</i>' : ''}</span></button>`).join('')}</div>
+    <div class="mpanel tone-${tone[0]}"><div class="mp-main"><span class="eyebrow">${MONL[M.mon]} ${M.y}${perMonth === 0 ? ' · od dnes' : ''}</span><h4>${tone[1]}</h4>
+      <p>${M.events.length ? `V hre ${M.events.length === 1 ? 'je 1 tranzit' : M.events.length < 5 ? 'sú ' + M.events.length + ' tranzity' : 'je ' + M.events.length + ' tranzitov'}: podporné ${M.events.filter(x => x.e.side === 'soft').length}, náročné ${M.events.filter(x => x.e.side === 'hard').length}. Najsilnejší je <b>${esc(aspName(M.events[0].e))}</b>${M.hits ? `; presných zásahov je v tomto mesiaci ${M.hits}` : ''}.` : 'Pomalé planéty sa v tomto mesiaci tvojho horoskopu presne nedotýkajú. Priestor na vlastné tempo.'}${M.rx.length ? ` Retrográdne: ${M.rx.map(id => T.P[id].n).join(', ')}.` : ''}${M.ecl ? ' V mesiaci je zatmenie.' : ''}</p>
+      ${M.events.length ? `<div class="bg-list">${M.events.slice(0, 7).map(x => `<button class="bg-row tone-${x.e.nature}" data-open="${x.e.id}">${glyphs(x.e)}<span><b>${esc(aspName(x.e))}</b><small>${PHASE_SK[x.phase]}${x.hit.length ? ' · presne ' + x.hit.map(fDs).join(', ') : ''} · ${esc(T.NATURE_SK[x.e.nature])}</small></span>${dots(x.e.str)}</button>`).join('')}</div>${M.events.length > 7 ? `<p class="hint">a ďalších ${M.events.length - 7} slabších</p>` : ''}` : ''}</div>
+      <div class="mp-side"><span class="eyebrow">Dátumy mesiaca</span>${M.dates.length ? `<ol class="kd all">${M.dates.map(x => `<li class="kd-row tone-${x.tone}"><time>${fDs(x.d)}<small>${x.d.toLocaleDateString('sk-SK', { weekday: 'short' })}</small></time>${x.html}</li>`).join('')}</ol>` : '<p class="muted">Žiadne kľúčové dátumy.</p>'}</div></div></section>`;
+  // gantt
+  let axis = ''; const m0 = new Date(P.start.getFullYear(), P.start.getMonth() + 1, 1), narrow = innerWidth < 720; let mi = 0;
+  for (let d = m0; d < P.end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1), mi++) if (pct(d) > (narrow ? 14 : 7) && pct(d) < (narrow ? 92 : 97) && !(narrow && mi % 2)) axis += `<span style="left:${pct(d)}%">${MON[d.getMonth()]}${d.getMonth() === 0 ? ' ' + d.getFullYear() : ''}</span>`;
+  const grid = axis.replace(/<span style="left:([\d.]+)%">[^<]*<\/span>/g, '<i style="left:$1%"></i>');
+  h += `<section class="card gantt-card" id="ganttCard"><div class="card-h"><h3>Všetky tranzity na časovej osi</h3><div class="chiprow" id="perChips">
       <button class="fchip${perFilter === 'all' ? ' on' : ''}" data-f="all">Všetky <i>${P.events.length}</i></button>
-      <button class="fchip soft${perFilter === 'soft' ? ' on' : ''}" data-f="soft">Príležitosti <i>${counts.soft}</i></button>
-      <button class="fchip hard${perFilter === 'hard' ? ' on' : ''}" data-f="hard">Výzvy <i>${counts.hard}</i></button></div>
+      <button class="fchip soft${perFilter === 'soft' ? ' on' : ''}" data-f="soft">Príležitosti <i>${nSoft}</i></button>
+      <button class="fchip hard${perFilter === 'hard' ? ' on' : ''}" data-f="hard">Výzvy <i>${nHard}</i></button>
+      <button class="fchip sort" id="perSort">${perSort === 'time' ? 'Zoradené podľa času' : 'Zoradené podľa sily'}</button></div></div>
+    <p class="hint">Pás ukazuje, kedy je vplyv v orbe, kosoštvorec deň presného zásahu, bodky silu. Kliknutím otvoríš celý rozbor.</p>
     <div class="gantt"><div class="g-axis"><div class="g-lab"></div><div class="g-track"><span class="first" style="left:0">dnes</span>${axis}</div></div>`;
   if (!evs.length) h += `<p class="muted pad">V tomto výbere nie je žiadny tranzit.</p>`;
   for (const e of evs) {
     const a = pct(e.start || P.start), b = pct(e.end || P.end), open = periodOpen === e.id;
     h += `<div class="g-row tone-${e.nature}${open ? ' open' : ''}" data-id="${e.id}">
-      <button class="g-head" aria-expanded="${open}"><div class="g-lab">${glyphs(e)}<span>${esc(aspName(e))}</span></div>
+      <button class="g-head" aria-expanded="${open}"><div class="g-lab">${glyphs(e)}<span class="g-name"><b>${esc(aspName(e))}</b><small>${evSpan(e, P)}${e.exact.length ? ' · ' + e.exact.length + '× presne' : ''}</small></span>${dots(e.str)}</div>
         <div class="g-track">${grid}<span class="g-bar${e.start ? '' : ' from-past'}${e.end ? '' : ' to-future'}" style="left:${a}%;width:${Math.max(.8, b - a)}%"></span>${e.exact.map(x => `<b class="g-hit" style="left:${pct(x)}%" title="presne ${fD(x)}"></b>`).join('')}</div></button>
-      ${open ? `<div class="g-detail"><div class="g-dates"><span>${e.start ? 'od ' + fD(e.start) : 'už prebieha'}</span><span>${e.exact.length ? 'presne ' + e.exact.map(fD).join(', ') : 'bez presného zásahu, najbližšie na ' + fOrb(e.minOrb)}</span><span>${e.end ? 'do ' + fD(e.end) : 'pokračuje aj po ' + fD(P.end)}</span></div>
-        ${transitText(e, null)}<button class="link" data-ask="Vysvetli mi podrobnejšie tranzit: ${esc(aspName(e))} (${e.start ? 'od ' + fD(e.start) : 'už prebieha'}${e.end ? ' do ' + fD(e.end) : ''}). Čo to pre mňa znamená a ako s tým pracovať?">${ICON.chat}Opýtať sa sprievodcu</button></div>` : ''}
-    </div>`;
+      ${open ? transitDetail(e, P) : ''}</div>`;
   }
   h += `</div></section>`;
-  // key dates
-  const now = new Date(), list = P.dates.filter(x => x.d >= addDays(now, -1));
-  h += `<section class="card"><h3>Kľúčové dátumy</h3><p class="hint">Presné zásahy tranzitov, novy a splny, zatmenia, retrográdne obdobia a prechody planét do nových znamení.</p><ol class="kd" id="kdList">`;
-  let lastM = '';
-  list.forEach((x, i) => {
-    const mk = x.d.toLocaleDateString('sk-SK', { month: 'long', year: 'numeric' });
-    if (mk !== lastM) { h += `<li class="kd-month${i >= 16 ? ' more' : ''}">${esc(cap(mk))}</li>`; lastM = mk; }
-    h += `<li class="kd-row tone-${x.tone}${i >= 16 ? ' more' : ''}"><time>${fDs(x.d)}<small>${x.d.toLocaleDateString('sk-SK', { weekday: 'short' })}</small></time>${x.html}</li>`;
-  });
-  h += `</ol>${list.length > 16 ? `<button class="btn ghost" id="kdMore">Zobraziť celý rok (${list.length - 16} ďalších)</button>` : ''}</section></div>`;
+  // retrogrades + eclipses
+  const hOf = l => natal.houses && l != null ? C.houseOf(l, natal.houses.cusps) : null;
+  h += `<div class="life-cols"><section class="card"><h3>Retrográdne obdobia</h3><p class="hint">Planéta pri pohľade zo Zeme zdanlivo cúva. Jej témy sa vracajú na prehodnotenie; nové začiatky v nich idú ťažšie, opravy a návraty ľahšie.</p><div class="rx-list">`;
+  for (const r of P.retro) {
+    const s0 = r.lon0 != null ? signOf(r.lon0) : null, s1 = r.lon1 != null ? signOf(r.lon1) : null, hh = hOf(r.lon0 != null ? r.lon0 : r.lon1), minor = r.id === 'jupiter' || r.id === 'saturn';
+    h += `<div class="rx-row${minor ? ' minor' : ''}"><div class="rx-h">${pg(r.id)}<b>${esc(T.P[r.id].n)}</b><time>${r.from ? fDs(r.from) : 'už prebieha'} – ${r.to ? fD(r.to) : 'po ' + fD(P.end)}</time></div>
+      <div class="rx-bar"><i style="left:${pct(r.from || P.start)}%;width:${Math.max(1, pct(r.to || P.end) - pct(r.from || P.start))}%"></i></div>
+      <p>${s0 != null ? `Začína ${esc(T.SIGNS[s0].loc)}${s1 != null && s1 !== s0 ? ', končí ' + esc(T.SIGNS[s1].loc) : ''}. ` : ''}${hh ? `Týka sa tvojho ${hh}. domu: ${esc(T.H[hh].arena)}. ` : ''}${minor ? '' : esc(T.RETRO[r.id] || '')}</p></div>`;
+  }
+  h += `</div></section><section class="card"><h3>Zatmenia</h3><p class="hint">Zatmenia sú najsilnejšie novy a splny roka. Ich téma doznieva približne pol roka.</p><div class="rx-list">`;
+  if (!P.ecl.length) h += `<p class="muted">V tomto období nie je žiadne zatmenie.</p>`;
+  for (const c of P.ecl) {
+    const sg = signOf(c.lon);
+    h += `<div class="rx-row"><div class="rx-h"><span class="glyphs">${moonSvg(c.solar ? .01 : 180, 18)}</span><b>${cap(ECL[c.kind] || '')} zatmenie ${c.solar ? 'Slnka' : 'Mesiaca'} ${esc(T.SIGNS[sg].loc)}</b><time>${fD(c.date)}</time></div>
+      <p>${esc(X.ECL[c.solar ? 'solar' : 'lunar'])}${c.house ? ` U teba padá do ${c.house}. domu: ${esc(T.H[c.house].arena)}.` : ''}</p>
+      ${c.near.length ? `<p class="adv"><b>Dotýka sa ťa osobne:</b> v orbe ${fOrb(c.near[c.near.length - 1].orb)} od osi zatmenia máš: ${c.near.map(x => esc(T.P[x.k].n)).join(', ')}.</p>` : `<p class="ctx">Nie je v tesnom aspekte na žiadnu tvoju osobnú planétu, pôsobí skôr ako pozadie.</p>`}</div>`;
+  }
+  h += `</div></section></div>`;
+  // Jupiter and Saturn through the houses
+  if (P.htrack) {
+    h += `<section class="card"><h3>Jupiter a Saturn v tvojich domoch</h3><div class="ht-grid">${['jupiter', 'saturn'].map(id => `<div class="ht"><div class="rx-h">${pg(id)}<b>${esc(T.P[id].n)}</b></div><p>${esc(X.HT[id])}</p><ul class="ht-list">${P.htrack.filter(x => x.id === id).map(x => `<li><b>${x.house}. dom</b><span>${esc(T.H[x.house].arena)}</span><time>${x.from ? fDs(x.from) : 'teraz'} – ${x.to ? fD(x.to) : 'po ' + fD(P.end)}</time></li>`).join('')}</ul></div>`).join('')}</div></section>`;
+  }
+  h += `<p class="hint center">Výklady sú symbolická tradícia západnej astrológie, nie predpoveď udalostí. Polohy a dátumy sú vypočítané astronomicky.</p></div>`;
   box.innerHTML = h;
-  box.querySelectorAll('#perChips .fchip').forEach(b => b.onclick = () => { perFilter = b.dataset.f; renderPeriod(); });
-  box.querySelectorAll('.g-head').forEach(b => b.onclick = () => { const id = b.parentElement.dataset.id; periodOpen = periodOpen === id ? null : id; const sc = $('#azBody').scrollTop; renderPeriod(); $('#azBody').scrollTop = sc; });
-  const km = $('#kdMore'); if (km) km.onclick = () => { $('#kdList').classList.add('all'); km.remove(); };
+  const keep = fn => { const sc = $('#azBody').scrollTop, sl = $('#mStrip').scrollLeft; fn(); renderPeriod(); $('#azBody').scrollTop = sc; $('#mStrip').scrollLeft = sl; };
+  box.querySelectorAll('#perChips .fchip[data-f]').forEach(b => b.onclick = () => keep(() => { perFilter = b.dataset.f; }));
+  $('#perSort').onclick = () => keep(() => { perSort = perSort === 'time' ? 'str' : 'time'; });
+  box.querySelectorAll('.mtile').forEach(b => b.onclick = () => keep(() => { perMonth = +b.dataset.m; }));
+  box.querySelectorAll('.g-head').forEach(b => b.onclick = () => keep(() => { const id = b.parentElement.dataset.id; periodOpen = periodOpen === id ? null : id; }));
+  box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { periodOpen = b.dataset.open; perFilter = 'all'; renderPeriod(); const op = box.querySelector('.g-row.open') || $('#v-period .g-row.open'); if (op) op.scrollIntoView({ block: 'start' }); });
   bindCommon(box);
-  if (periodJump) { periodJump = false; const op = box.querySelector('.g-row.open'); if (op) op.scrollIntoView({ block: 'center' }); }
+  if (periodJump) { periodJump = false; const op = box.querySelector('.g-row.open'); if (op) op.scrollIntoView({ block: 'start' }); }
 }
 
 // ================= LIFE (whole-life cycles) =================
@@ -430,6 +504,7 @@ const MON = ['jan', 'feb', 'mar', 'apr', 'máj', 'jún', 'júl', 'aug', 'sep', '
 const fM = d => MON[d.getMonth()] + ' ' + d.getFullYear();
 const fY = d => d.getFullYear();
 const lcFirst = s => s.charAt(0).toLowerCase() + s.slice(1);
+const lcName = s => /^(Prv|Druh|Tret|Štvrt|Piat|Šiest|Siedm|Ôsm|Deviat)/.test(s) ? lcFirst(s) : s;
 const ORD_M = ['Prvý', 'Druhý', 'Tretí', 'Štvrtý', 'Piaty', 'Šiesty', 'Siedmy', 'Ôsmy', 'Deviaty'], ORD_F = ['Prvá', 'Druhá', 'Tretia', 'Štvrtá', 'Piata', 'Šiesta', 'Siedma', 'Ôsma', 'Deviata'];
 function mileName(m) { const d = T.LIFE.MILE[m.id + '-' + m.type]; return d.single && m.n === 1 ? d.n : ((d.f ? ORD_F : ORD_M)[m.n - 1] || m.n + '.') + ' ' + d.n; }
 function mileText(m) { const t = T.LIFE.MILE[m.id + '-' + m.type].t; return Array.isArray(t) ? t[Math.min(m.n, t.length) - 1] : t; }
@@ -446,21 +521,21 @@ function lifeSegments(L) {
   for (const g of segs) {
     const from = L.dateAt(g.a), to = L.dateAt(g.b), ov = e => Math.max(0, Math.min(to, e.end) - Math.max(from, e.start)) / YR + .1;
     const cand = [];
-    for (const e of L.trans) if (e.end > from && e.start < to && (g.kind === 'mid' || e.kind === g.kind) && e.a !== 'jupiter') cand.push({ id: e.a, kind: e.kind, sc: e.w * ov(e), label: `${T.P[e.a].n} ${T.ASP[e.type].loc} ${tvojIns(e.b)}`, from: e.start, to: e.end, gl: glyphs(e) });
-    for (const m of L.miles) if (m.kind && m.id !== 'jupiter' && m.end > from && m.start < to && (g.kind === 'mid' || m.kind === g.kind)) cand.push({ id: m.id, kind: m.kind, sc: 1.6 * ov(m), label: mileName(m), from: m.start, to: m.end, gl: `<span class="glyphs">${pg(m.id)}${ag(m.type)}${pg(m.id)}</span>` });
+    for (const e of L.trans) if (e.end > from && e.start < to && (g.kind === 'mid' || e.kind === g.kind) && e.a !== 'jupiter') cand.push({ id: e.a, kind: e.kind, sc: e.w * ov(e), label: `${T.P[e.a].n} ${T.ASP[e.type].loc} ${tvojIns(e.b)}`, note: `${T.P[e.a].n} ${T.P[e.a].tr[e.type === 'conj' ? 'conj' : e.kind] || T.P[e.a].tr.hard}. Dotýka sa to oblasti: ${T.P[e.b].acc}.`, from: e.start, to: e.end, gl: glyphs(e) });
+    for (const m of L.miles) if (m.kind && m.id !== 'jupiter' && m.end > from && m.start < to && (g.kind === 'mid' || m.kind === g.kind)) cand.push({ id: m.id, kind: m.kind, sc: 1.6 * ov(m), label: mileName(m), note: T.LIFE.MILE[m.id + '-' + m.type].adv, from: m.start, to: m.end, gl: `<span class="glyphs">${pg(m.id)}${ag(m.type)}${pg(m.id)}</span>` });
     cand.sort((a, b) => b.sc - a.sc);
     g.drivers = cand.slice(0, 4);
     const byP = {}; for (const c of cand) if (c.kind === 'hard') byP[c.id] = (byP[c.id] || 0) + c.sc;
     g.top = Object.keys(byP).sort((a, b) => byP[b] - byP[a])[0] || 'saturn';
     const tx = g.kind === 'hard' ? (T.LIFE.SEG.hard[g.top] || T.LIFE.SEG.hard.saturn) : T.LIFE.SEG[g.kind];
-    g.title = tx[0]; g.sub = tx[1];
+    g.title = tx[0]; g.sub = tx[1]; g.how = tx[2] || '';
   }
   return segs;
 }
 function getLife() {
   if (!natal) return null;
   const key = profKey(); if (life && life.key === key) return life;
-  const birth = natal.utc.date, now = new Date(), age = (now - birth) / YR, years = Math.min(110, Math.max(90, Math.ceil(age) + 12)), pts = {};
+  const birth = natal.utc.date, now = new Date(), age = (now - birth) / YR, years = Math.min(118, Math.max(100, Math.ceil(age) + 12)), pts = {};
   for (const k of ['sun', 'moon', 'mercury', 'venus', 'mars', 'asc', 'mc']) if (natal.pts[k] && (natal.houses || k !== 'moon')) pts[k] = natal.pts[k];
   const L = C.lifeline(pts, birth, years);
   L.key = key; L.age = age; L.now = now; L.dateAt = a => new Date(birth.getTime() + a * YR);
@@ -476,7 +551,7 @@ const mileDates = m => `<div class="g-dates"><span>od ${fM(m.start)}</span><span
 function lifeBanner() {
   const el = $('#lifeBanner'); if (!el || !natal) return;
   const L = getLife(), m = L.cur.active.find(x => x.major) || L.cur.active[0]; if (!m) return;
-  el.innerHTML = `<button class="bg-row tone-fusion life-flag" data-life="${m.i}"><span class="glyphs">${pg(m.id)}${ag(m.type)}${pg(m.id)}</span><span><b>Prebieha: ${esc(lcFirst(m.name))}</b><small>životný míľnik · do ${fM(m.end)}</small></span>${ICON.next}</button>`;
+  el.innerHTML = `<button class="bg-row tone-fusion life-flag" data-life="${m.i}"><span class="glyphs">${pg(m.id)}${ag(m.type)}${pg(m.id)}</span><span><b>Prebieha: ${esc(lcName(m.name))}</b><small>životný míľnik · do ${fM(m.end)}</small></span>${ICON.next}</button>`;
   el.firstChild.onclick = () => { lifeOpen.mile = m.i; lifeOpen.jump = true; setView('life'); };
 }
 function renderLife() {
@@ -504,15 +579,34 @@ function renderLife() {
   }
   {
     const m = cur.active.find(x => x.major) || cur.active[0] || cur.next;
-    if (m) h += `<section class="card ln-card ln-mile${m.state === 'now' ? ' live' : ''}"><span class="eyebrow">${m.state === 'now' ? 'Práve prebieha' : 'Najbližší veľký míľnik · o ' + dur(m.start - L.now)}</span><h3>${esc(m.name)}</h3>${mileDates(m)}<p>${esc(mileText(m))}</p>
+    if (m) h += `<section class="card ln-card ln-mile${m.state === 'now' ? ' live' : ''}"><span class="eyebrow">${m.state === 'now' ? 'Práve prebieha' : 'Najbližší veľký míľnik · o ' + dur(m.start - L.now)}</span><h3>${esc(m.name)}</h3>${mileDates(m)}<p>${esc(mileText(m))}</p>${(d => (d.more ? `<p>${esc(d.more)}</p>` : '') + (d.q ? `<span class="eyebrow">Otázky na toto obdobie</span><ul class="qs">${d.q.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''))(T.LIFE.MILE[m.id + '-' + m.type])}
       <p class="adv"><b>Ako s tým pracovať:</b> ${esc(T.LIFE.MILE[m.id + '-' + m.type].adv)}</p>
       <button class="link" data-ask="Prebieha alebo sa blíži môj životný míľnik: ${esc(m.name)} (${fM(m.start)} – ${fM(m.end)}). Čo to pre mňa konkrétne znamená podľa môjho horoskopu a ako s tým pracovať?">${ICON.chat}Opýtať sa sprievodcu</button>
-      ${cur.active.length > 1 ? `<p class="ln-meta">Súčasne prebieha: ${cur.active.filter(x => x !== m).map(x => `<button class="inl" data-mi="${x.i}">${esc(lcFirst(x.name))}</button>`).join(', ')}.</p>` : ''}</section>`;
+      ${cur.active.length > 1 ? `<p class="ln-meta">Súčasne prebieha: ${cur.active.filter(x => x !== m).map(x => `<button class="inl" data-mi="${x.i}">${esc(lcName(x.name))}</button>`).join(', ')}.</p>` : ''}</section>`;
   }
   h += `</div>`;
+  // --- story ---
+  {
+    const yrs = g => `${fY(L.dateAt(g.a))} – ${fY(L.dateAt(g.b))}`, why = g => g.drivers[0] ? ` (${esc(g.drivers.slice(0, 2).map(d => d.label).join('; '))})` : '';
+    const pastH = L.segs.filter(g => g.kind === 'hard' && g.b <= L.age && g.b > 12), pastS = L.segs.filter(g => g.kind === 'soft' && g.b <= L.age && g.b > 12);
+    const futH = L.segs.find(g => g.kind === 'hard' && g.a >= L.age), futS = L.segs.find(g => g.kind === 'soft' && g.a >= L.age), nm = L.miles.filter(m => m.state === 'future' && m.major).slice(0, 3);
+    let a = pastH.length ? `Najnáročnejšie roky dospievania a dospelosti doteraz: ${pastH.map(g => `<b>${yrs(g)}</b>, ${esc(lcFirst(g.title))}${why(g)}`).join('; ')}.` : 'Od dospievania si zatiaľ nemal obdobie, ktoré by tlakom výrazne vyčnievalo nad zvyšok tvojho života.';
+    if (pastS.length) a += ` Ľahšie roky: ${pastS.map(g => `<b>${yrs(g)}</b>`).join(', ')}.`;
+    const dm = L.miles.filter(m => m.state === 'past' && m.major).slice(-2); if (dm.length) a += ` Posledné veľké míľniky: ${dm.map(m => `${esc(lcName(m.name))} (${fY(m.exact[0] || m.start)})`).join(', ')}.`;
+    let b = cur.seg ? `Podľa tlaku a podpory si v období, ktoré aplikácia označuje ako <b>${esc(lcFirst(cur.seg.title))}</b> (${yrs(cur.seg)}).` : '';
+    if (cur.chapter) b += ` Saturn je v kapitole <b>${esc(lcFirst(T.LIFE.CH[cur.chapter.q].n))}</b>, ktorá trvá do ${fM(cur.chapter.to)}.`;
+    b += cur.active.length ? ` Práve prebieha: ${cur.active.map(m => `<b>${esc(lcName(m.name))}</b> (do ${fM(m.end)})`).join(', ')}.` : ' Žiadny životný míľnik práve neprebieha.';
+    let c = '';
+    if (cur.nextChapter) c += `V roku ${fY(cur.nextChapter.from)} sa Saturnova kapitola mení na <b>${esc(lcFirst(T.LIFE.CH[cur.nextChapter.q].n))}</b> (do ${fY(cur.nextChapter.to)}). `;
+    if (futS) c += `Najbližšie ľahšie roky: <b>${yrs(futS)}</b>. `;
+    if (futH) c += `Najbližšie náročnejšie roky: <b>${yrs(futH)}</b>, ${esc(lcFirst(futH.title))}${why(futH)}. `;
+    if (nm.length) c += `Míľniky pred tebou: ${nm.map(m => `${esc(lcName(m.name))} (${fY(m.exact[0] || m.start)}, vek ${Math.floor(m.age)})`).join(', ')}.`;
+    h += `<section class="card story"><h3>Tvoj príbeh v skratke</h3><div class="story-grid"><div><span class="eyebrow">Za tebou</span><p>${a}</p></div><div><span class="eyebrow">Teraz</span><p>${b}</p></div><div><span class="eyebrow">Pred tebou</span><p>${c || 'V dohľade nie je žiadna výrazná zmena.'}</p></div></div>
+      <button class="link" data-ask="Urob mi súvislú analýzu môjho života podľa životných cyklov, ktoré vypočítala aplikácia: čo znamenali náročné a ľahké obdobia za mnou, kde som teraz a na čo sa mám pripraviť v najbližších desiatich rokoch.">${ICON.chat}Požiadať sprievodcu o súvislú analýzu života</button></section>`;
+  }
   // --- timeline ---
   const maxV = Math.max(...L.hard, ...L.soft, 1), nY = Math.floor(L.years);
-  let ticks = ''; for (let a = 0; a <= nY; a += 10) ticks += `<span style="left:${pa(a)}%"><b>${a}</b><small>${fY(L.dateAt(a))}</small></span>`;
+  let ticks = ''; for (let a = 0; a <= nY - 3; a += 10) ticks += `<span style="left:${pa(a)}%"><b>${a}</b><small>${fY(L.dateAt(a))}</small></span>`;
   let bars = ''; for (let y = 0; y < nY; y++) bars += `<i class="up" style="left:${pa(y)}%;width:${pa(1)}%;height:${(L.soft[y] / maxV * 50).toFixed(1)}%" title="vek ${y}"></i><i class="dn" style="left:${pa(y)}%;width:${pa(1)}%;height:${(L.hard[y] / maxV * 50).toFixed(1)}%" title="vek ${y}"></i>`;
   const ROWS = [['saturn', 'Saturn'], ['jupiter', 'Jupiter'], ['uranus', 'Urán'], ['neptune', 'Neptún'], ['pluto', 'Pluto'], ['chiron', 'Chirón'], ['node', 'Uzly']];
   h += `<section class="card"><h3>Časová os života</h3><p class="hint">Hore sedemročné Saturnove kapitoly. Pod nimi pre každý rok života podpora (modrá, nahor) a tlak (ružová, nadol) od pomalých planét na tvoje Slnko, Mesiac, ascendent a osobné planéty. Dole míľniky: plný krúžok je návrat, prázdny opozícia, kosoštvorec kvadratúra.</p>
@@ -523,11 +617,20 @@ function renderLife() {
       ${ROWS.map(([id, nm]) => { const ms = L.miles.filter(m => m.id === id); return ms.length ? `<div class="tl-row tl-m"><label>${pg(id)}${nm}</label><div class="tl-track">${ms.map(m => `<button class="tl-dot t-${m.type}${m.state === 'now' ? ' live' : ''}${m.major ? ' major' : ''}" style="left:${pct(m.exact[0] || m.start)}%" data-mi="${m.i}" title="${esc(m.name)} · ${fY(m.start)} · vek ${Math.floor(m.age)}" aria-label="${esc(m.name)}, ${fY(m.start)}"></button>`).join('')}</div></div>` : ''; }).join('')}
     </div></div></section>`;
   // --- periods + milestones ---
+  if (L.chapters) {
+    h += `<section class="card"><h3>Saturnove kapitoly</h3><p class="hint">Saturn obehne tvoj horoskop raz za 29,5 roka. Každý prechod cez jeden zo štyroch uhlov (ascendent, dno, descendent, vrchol) otvára novú, približne sedemročnú kapitolu. Dĺžky sa líšia podľa toho, aké veľké sú u teba jednotlivé štvrtiny horoskopu.</p><div class="lf-list ch-list">`;
+    L.chapters.forEach((c, i) => {
+      const tx = T.LIFE.CH[c.q], st = c === cur.chapter ? 'now' : c.to <= L.now ? 'past' : 'future', open = lifeOpen.ch === i || (lifeOpen.ch == null && st === 'now'), a0 = Math.floor((c.from - L.birth) / YR), a1 = Math.floor((c.to - L.birth) / YR);
+      h += `<div class="lf-row q${c.q} st-${st}${open ? ' open' : ''}"><button class="lf-head" data-ch="${i}" aria-expanded="${open}"><time>${fY(c.from)} – ${fY(c.to)}<small>vek ${a0} – ${a1}</small></time><span><b>${esc(tx.n)}</b>${st === 'now' ? '<em>teraz</em>' : ''}</span></button>
+        ${open ? `<div class="lf-body"><p class="ctx">${esc(tx.s)} ${fM(c.from)} – ${fM(c.to)}.</p><p>${esc(tx.t)}</p><p>${esc(tx.how)}</p></div>` : ''}</div>`;
+    });
+    h += `</div></section>`;
+  }
   h += `<div class="life-cols"><section class="card"><h3>Obdobia života</h3><p class="hint">Roky s výrazne vyšším alebo nižším tlakom, než je priemer tvojho vlastného života. Nie je to porovnanie s inými ľuďmi.</p><div class="lf-list">`;
   L.segs.forEach((g, i) => {
     const a = L.dateAt(g.a), b = L.dateAt(g.b), st = g === cur.seg ? 'now' : g.b <= L.age ? 'past' : 'future', open = lifeOpen.seg === i || (lifeOpen.seg == null && st === 'now');
     h += `<div class="lf-row tone-${g.kind === 'mid' ? 'calm' : g.kind} st-${st}${open ? ' open' : ''}"><button class="lf-head" data-seg="${i}" aria-expanded="${open}"><time>${fY(a)} – ${fY(b)}<small>vek ${g.a} – ${g.b}</small></time><span><b>${esc(g.title)}</b>${st === 'now' ? '<em>teraz</em>' : ''}</span></button>
-      ${open ? `<div class="lf-body"><p>${esc(g.sub)}</p>${g.drivers.length ? `<span class="eyebrow">Z čoho to vychádza</span><ul class="drv">${g.drivers.map(d => `<li>${d.gl}<span>${esc(d.label)}<small>${fY(d.from)}${fY(d.to) !== fY(d.from) ? ' – ' + fY(d.to) : ''}</small></span></li>`).join('')}</ul>` : ''}
+      ${open ? `<div class="lf-body"><p>${esc(g.sub)}</p>${g.how ? `<p>${esc(g.how)}</p>` : ''}${g.drivers.length ? `<span class="eyebrow">Z čoho to vychádza</span><ul class="drv long">${g.drivers.map(d => `<li>${d.gl}<span>${esc(d.label)}<small>${fY(d.from)}${fY(d.to) !== fY(d.from) ? ' – ' + fY(d.to) : ''}</small><em>${esc(d.note)}</em></span></li>`).join('')}</ul>` : ''}
         <button class="link" data-ask="Rozober mi obdobie môjho života ${fY(a)} – ${fY(b)}, ktoré aplikácia označila ako „${esc(g.title)}“. Čo sa v ňom podľa tranzitov dialo alebo bude diať a čo si z neho mám odniesť?">${ICON.chat}Opýtať sa sprievodcu</button></div>` : ''}</div>`;
   });
   h += `</div></section>`;
@@ -536,13 +639,14 @@ function renderLife() {
   for (const m of ml) {
     const open = lifeOpen.mile === m.i || (lifeOpen.mile == null && m === firstFuture);
     h += `<div class="lf-row st-${m.state}${open ? ' open' : ''}" id="mile-${m.i}"><button class="lf-head" data-mile="${m.i}" aria-expanded="${open}"><time>${fY(m.exact[0] || m.start)}<small>vek ${Math.floor(m.age)}</small></time><span><span class="glyphs">${pg(m.id)}${ag(m.type)}</span><b>${esc(m.name)}</b>${m.state === 'now' ? '<em>prebieha</em>' : ''}</span></button>
-      ${open ? `<div class="lf-body">${mileDates(m)}<p>${esc(mileText(m))}</p><p class="adv"><b>Ako s tým pracovať:</b> ${esc(T.LIFE.MILE[m.id + '-' + m.type].adv)}</p></div>` : ''}</div>`;
+      ${open ? `<div class="lf-body">${mileDates(m)}<p>${esc(mileText(m))}</p>${(d => (d.more ? `<p>${esc(d.more)}</p>` : '') + (d.q ? `<span class="eyebrow">Otázky na toto obdobie</span><ul class="qs">${d.q.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''))(T.LIFE.MILE[m.id + '-' + m.type])}<p class="adv"><b>Ako s tým pracovať:</b> ${esc(T.LIFE.MILE[m.id + '-' + m.type].adv)}</p></div>` : ''}</div>`;
   }
   h += `</div></section></div>
     <p class="hint center">Obdobia sú symbolický výklad cyklov, nie predpoveď udalostí. Dátumy na tejto stránke sú zaokrúhlené na mesiace; presné dni najbližších tranzitov sú v časti Obdobie.</p></div>`;
   box.innerHTML = h;
   const keep = fn => { const sc = $('#azBody').scrollTop, tx = $('#tlScroll').scrollLeft; fn(); renderLife(); $('#azBody').scrollTop = sc; $('#tlScroll').scrollLeft = tx; };
   box.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => keep(() => { const i = +b.dataset.seg, was = b.getAttribute('aria-expanded') === 'true'; lifeOpen.seg = was ? -1 : i; }));
+  box.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => keep(() => { const i = +b.dataset.ch, was = b.getAttribute('aria-expanded') === 'true'; lifeOpen.ch = was ? -1 : i; }));
   box.querySelectorAll('[data-mile]').forEach(b => b.onclick = () => keep(() => { const i = +b.dataset.mile, was = b.getAttribute('aria-expanded') === 'true'; lifeOpen.mile = was ? -1 : i; }));
   box.querySelectorAll('[data-mi]').forEach(b => b.onclick = () => { lifeOpen.mile = +b.dataset.mi; renderLife(); const el = $('#mile-' + lifeOpen.mile); if (el) el.scrollIntoView({ block: 'center' }); });
   box.querySelectorAll('#lifeChips .fchip').forEach(b => b.onclick = () => keep(() => { lifeFilter = b.dataset.f; }));
@@ -775,7 +879,7 @@ function suggestions() {
   const D = computeDay(dayDate), P = getPeriod(), s = [`Čo je pre mňa ${D.isToday ? 'dnes' : fDl(dayDate)} najdôležitejšie?`];
   if (D.model.slow[0]) s.push(`Čo odo mňa chce tranzit: ${aspName(D.model.slow[0])}?`);
   if (P && P.prof) s.push(`Čo znamená, že mám rok ${P.prof.house}. domu a vládcom roka je ${T.P[P.prof.lord].n}?`);
-  if (life && life.cur.active[0]) s.push(`Čo pre mňa znamená ${lcFirst(life.cur.active[0].name)}, ktorý práve prebieha?`);
+  if (life && life.cur.active[0]) s.push(`Čo pre mňa znamená ${lcName(life.cur.active[0].name)}, ktorý práve prebieha?`);
   s.push('Aké sú moje najväčšie talenty podľa horoskopu?', `Ako sa u mňa prejavuje ${T.P[natal.dominant].n} ako dominantná planéta?`, 'Na čo si dať pozor v najbližších troch mesiacoch?');
   return s.slice(0, 6);
 }
